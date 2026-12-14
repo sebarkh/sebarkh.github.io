@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Podgląd CSV i XLSX</title>
+<meta name="claude:search" content="Przeglądarka plików CSV i XLSX w przeglądarce. Wczytujesz plik, a strona pokazuje wiersze jako tabelę lub karty, z nazwami pól wziętymi z pierwszego wiersza. Można wyszukiwać, sortować po kolumnach i przełączać arkusze. Prosty viewer arkuszy kalkulacyjnych, podobny do podglądu tabeli w Excelu.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1116);--ink:light-dark(#0e1116,#eef1f5);--mut:light-dark(#5b6472,#9aa4b2);--line:light-dark(#e3e7ee,#232a35);--soft:light-dark(#f4f7fb,#161b23);--blue:#0a5cff;--red:#e6261f;--amber:#ffb400;--green:#00a05a}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1240px;margin:0 auto;padding:0 16px}
+button,input,select{font:inherit;font-size:16px;color:inherit}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{border-bottom:6px solid var(--blue);position:relative}
+header .wrap{display:flex;flex-wrap:wrap;gap:16px;align-items:end;justify-content:space-between;padding-top:28px;padding-bottom:20px}
+h1{font-weight:800;font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0}
+header p{margin:6px 0 0;color:var(--mut)}
+.line{position:absolute;left:0;right:0;bottom:-6px;height:6px;display:flex}
+.line i{flex:1}.line i:nth-child(1){background:var(--red)}.line i:nth-child(2){background:var(--amber)}.line i:nth-child(3){background:var(--green)}
+.drop{display:flex;align-items:center;gap:12px;border:2px dashed var(--blue);border-radius:12px;padding:12px 16px;cursor:pointer;background:var(--soft)}
+.drop.on{background:color-mix(in srgb,var(--blue) 15%,var(--bg))}
+.drop b{color:var(--blue)}
+.drop input{position:absolute;width:1px;height:1px;opacity:0}
+</style>
+<header>
+  <div class="wrap">
+    <div>
+      <h1>Podgląd CSV i XLSX</h1>
+      <p>Pierwszy wiersz pliku to nazwy pól. Pliki możesz zapisać na swoim Dysku Google i otwierać z każdego urządzenia.</p>
+    </div>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,.tsv,.txt,.xlsx,.xls,.ods">
+      <span><b>Wybierz plik</b> lub upuść go tutaj<br><small id="fname">CSV, TSV, XLSX, XLS, ODS</small></span>
+    </label>
+  </div>
+  <div class="line"><i></i><i></i><i></i></div>
+</header>
+
+<style>
+nav.tabs{border-bottom:1px solid var(--line)}
+nav.tabs .wrap{display:flex;gap:4px;padding-top:8px}
+nav.tabs a{display:inline-flex;align-items:center;height:44px;padding:0 16px;color:var(--mut);text-decoration:none;font-weight:600;border-bottom:3px solid transparent}
+nav.tabs a[aria-current=page]{color:var(--ink);border-bottom-color:var(--blue)}
+</style>
+<nav class="tabs" aria-label="Sekcje">
+  <div class="wrap">
+    <a href="#podglad" id="tView" aria-current="page">Podgląd</a>
+    <a href="#zasady" id="tRules">Zasady CSV</a>
+  </div>
+</nav>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:18px 0 12px}
+.bar input[type=search]{flex:1 1 220px;height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.bar select{height:44px;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg button{height:44px;padding:0 16px;border:0;background:var(--bg);cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--blue);color:#fff;font-weight:600}
+.stats{display:flex;flex-wrap:wrap;gap:24px;padding:4px 0 14px;color:var(--mut)}
+.stats b{display:block;font-size:28px;line-height:1.1;color:var(--ink);font-weight:800}
+.note{font-size:13px;color:var(--mut);margin:0 0 10px}
+.err{background:color-mix(in srgb,var(--red) 12%,var(--bg));border-left:4px solid var(--red);padding:10px 14px;border-radius:6px;margin:0 0 12px}
+</style>
+<main class="wrap" id="viewPage">
+  <div class="bar">
+    <input type="search" id="q" placeholder="Szukaj we wszystkich polach" aria-label="Szukaj">
+    <select id="sheet" aria-label="Arkusz" hidden></select>
+    <div class="seg" role="group" aria-label="Widok">
+      <button id="vTable" aria-pressed="true">Tabela</button>
+      <button id="vCards" aria-pressed="false">Karty</button>
+    </div>
+  </div>
+  <div class="stats">
+    <div><b id="sRows">0</b>wierszy</div>
+    <div><b id="sShown">0</b>pokazanych</div>
+    <div><b id="sCols">0</b>pól</div>
+  </div>
+  <p class="note" id="note">Przykładowe dane. Wczytaj własny plik, aby je zastąpić.</p>
+  <div id="msg"></div>
+
+<style>
+.drive{border:1px solid var(--line);border-left:5px solid var(--green);border-radius:12px;padding:12px 16px;margin:0 0 16px}
+.drive summary{cursor:pointer;font-weight:600;min-height:32px;display:flex;align-items:center;gap:8px}
+.drive .acts{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.drive button{height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer}
+.drive button.pri{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
+.drive button:disabled{opacity:.5;cursor:default}
+.drive ul{list-style:none;margin:0;padding:0}
+.drive li{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 0;border-top:1px solid var(--line)}
+.drive li span{flex:1 1 220px;overflow-wrap:anywhere}
+.drive li small{color:var(--mut)}
+#dStatus{color:var(--mut);margin:0}
+</style>
+  <details class="drive" id="drive" open>
+    <summary>Dysk Google</summary>
+    <p id="dStatus">Niepołączono.</p>
+    <div class="acts">
+      <button class="pri" id="dSave" disabled>Zapisz wczytany plik na Dysku</button>
+      <button id="dRefresh">Odśwież listę</button>
+      <button id="dSettings">Ustawienia połączenia</button>
+    </div>
+    <ul id="dList"></ul>
+  </details>
+
+<style>
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{position:sticky;top:0;background:var(--soft);text-align:left;font-weight:600;padding:10px 12px;border-bottom:2px solid var(--line);cursor:pointer;white-space:nowrap;user-select:none}
+th:hover{color:var(--blue)}
+th .ar{color:var(--blue);margin-left:4px}
+td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr:hover{background:var(--soft)}
+#tbox{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px}
+.card{border:1px solid var(--line);border-left:5px solid var(--blue);border-radius:10px;padding:12px 14px}
+.card dl{margin:0;display:grid;grid-template-columns:minmax(0,40%) minmax(0,1fr);gap:4px 12px}
+.card dt{color:var(--mut);font-size:14px}
+.card dd{margin:0;overflow-wrap:anywhere}
+.more{display:block;margin:16px auto 40px;height:44px;padding:0 20px;border:1px solid var(--blue);color:var(--blue);background:var(--bg);border-radius:10px;cursor:pointer}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+  <div id="tbox" class="scroll"><table id="tbl"><thead></thead><tbody></tbody></table></div>
+  <div id="cbox" class="cards" hidden></div>
+  <button class="more" id="more" hidden>Pokaż więcej</button>
+</main>
+
+<style>
+#rulesPage{padding-bottom:48px}
+#rulesPage h2{font-size:clamp(24px,3.5vw,32px);line-height:1.1;margin:32px 0 8px}
+#rulesPage h2:first-child{margin-top:24px}
+#rulesPage p,#rulesPage li{max-width:70ch}
+#rulesPage code{background:var(--soft);border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:.92em;overflow-wrap:anywhere}
+.rt{border:1px solid var(--line);border-radius:12px;margin:12px 0}
+.rt table th{position:static;cursor:default;white-space:normal}
+.rt table th:hover{color:inherit}
+.lead{font-size:18px}
+.acts{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0}
+.acts button{height:44px;padding:0 18px;border-radius:10px;border:1px solid var(--blue);background:var(--bg);color:var(--blue);font-weight:600;cursor:pointer}
+.acts button.pri{background:var(--blue);color:#fff}
+pre#tpl{background:var(--soft);border:1px solid var(--line);border-left:5px solid var(--amber);border-radius:10px;padding:14px;font-size:13px;line-height:1.5;overflow-x:auto;margin:0}
+</style>
+<section class="wrap" id="rulesPage" hidden>
+  <h2>Format pliku</h2>
+  <p class="lead">Plik w UTF-8, z rozszerzeniem <code>.csv</code>, z jednym separatorem w całym pliku.</p>
+  <div class="rt scroll"><table class="stack">
+    <thead><tr><th>Element</th><th>Zasada</th><th>Dlaczego</th></tr></thead>
+    <tbody>
+      <tr><td>Kodowanie</td><td>UTF-8 (BOM dozwolony)</td><td>Strona czyta tekst jako UTF-8. Plik w Windows-1250 zepsuje ą, ę, ł, ó, ś, ż</td></tr>
+      <tr><td>Rozszerzenie</td><td><code>.csv</code> (dla tabulatora <code>.tsv</code>)</td><td>Po rozszerzeniu strona wybiera sposób odczytu</td></tr>
+      <tr><td>Separator</td><td>przecinek <code>,</code> albo średnik <code>;</code>, jeden w całym pliku</td><td>Strona rozpoznaje separator sama, ale mieszanie psuje kolumny</td></tr>
+      <tr><td>Cudzysłów</td><td>pole z separatorem, cudzysłowem lub nową linią w <code>"..."</code></td><td>Inaczej przecinek w tytule rozbije wiersz na dwie kolumny</td></tr>
+      <tr><td>Cudzysłów w tekście</td><td>podwójny <code>""</code></td><td>Zapis <code>"Film ""Diuna"""</code> daje tekst Film "Diuna"</td></tr>
+      <tr><td>Końce linii</td><td>CRLF lub LF</td><td>Oba działają</td></tr>
+      <tr><td>Puste wiersze</td><td>dozwolone</td><td>Strona je pomija</td></tr>
+    </tbody>
+  </table></div>
+  <p>Zalecany separator: średnik. Polski Excel używa go domyślnie, a w tytułach filmów przecinki zdarzają się częściej niż średniki.</p>
+
+  <h2>Nagłówek i wartości</h2>
+  <p>Pierwszy wiersz to nazwy pól, każda inna i niepusta. Puste pole w nagłówku strona nazwie „Kolumna N”.</p>
+  <div class="rt scroll"><table class="stack">
+    <thead><tr><th>Typ danych</th><th>Zapis w CSV</th><th>Przykład</th><th>Uwagi</th></tr></thead>
+    <tbody>
+      <tr><td>Nazwa pola</td><td>krótka, unikalna, jednostka w nawiasie</td><td><code>Długość (min)</code></td><td>Jednostka w nagłówku, nie w komórce</td></tr>
+      <tr><td>Liczba</td><td>kropka jako separator dziesiętny, bez spacji i jednostek</td><td><code>6.8</code>, <code>156</code></td><td><code>6,8</code> albo <code>156 min</code> będzie tekstem i posortuje się źle</td></tr>
+      <tr><td>Data</td><td>RRRR-MM-DD</td><td><code>2026-12-25</code></td><td>Sortuje się poprawnie także jako tekst</td></tr>
+      <tr><td>Tak/nie</td><td><code>tak</code> / <code>nie</code></td><td><code>tak</code></td><td>Jedna forma w całej kolumnie</td></tr>
+      <tr><td>Wiele wartości w polu</td><td>oddzielone <code> / </code></td><td><code>Dramat / Sci-fi</code></td><td>Bez przecinka i średnika, żeby nie kolidować z separatorem</td></tr>
+      <tr><td>Brak wartości</td><td>pusta komórka</td><td><code>;;</code></td><td>Widok kart ukrywa puste pola. Nie wpisuj <code>-</code> ani <code>brak</code></td></tr>
+      <tr><td>Link</td><td>pełny adres</td><td><code>https://www.filmweb.pl/...</code></td><td>Strona pokazuje go jako tekst, nie jako klikalny link</td></tr>
+    </tbody>
+  </table></div>
+  <p>Sortowanie: kolumna z samymi liczbami sortuje się liczbowo, reszta alfabetycznie po polsku.</p>
+
+  <h2>Zalecane pola dla listy filmów</h2>
+  <p>Kolejność pól to kolejność kolumn na stronie. Najważniejsze idą pierwsze, bo na telefonie i w wąskim panelu widać tylko kilka kolumn.</p>
+  <div class="rt scroll"><table class="stack">
+    <thead><tr><th>Nr</th><th>Nazwa pola</th><th>Typ</th><th>Przykład</th><th>Wymagane</th></tr></thead>
+    <tbody id="fields"></tbody>
+  </table></div>
+  <p>Nazwy platform pisz zawsze tak samo: <code>Netflix</code>, <code>HBO Max</code>, <code>Disney+</code>, <code>SkyShowtime</code>, <code>Canal+</code>, <code>Prime Video</code>. Wtedy wyszukiwanie po platformie zwróci wszystkie jej filmy.</p>
+
+  <h2>Wzór pliku</h2>
+  <p>Skopiuj wzór do Notatnika i zapisz jako <code>filmy.csv</code> w kodowaniu UTF-8.</p>
+  <div class="acts">
+    <button class="pri" id="copyTpl">Kopiuj wzór</button>
+    <button id="loadTpl">Otwórz wzór w podglądzie</button>
+    <span id="copyMsg" role="status"></span>
+  </div>
+  <pre id="tpl"></pre>
+
+  <h2>Eksport z Excela</h2>
+  <ol>
+    <li>Plik → Zapisz jako.</li>
+    <li>Typ pliku: <b>CSV UTF-8 (rozdzielany przecinkami) (*.csv)</b>. Zwykły „CSV (rozdzielany przecinkami)” zapisuje w Windows-1250 i psuje polskie znaki.</li>
+    <li>W polskich ustawieniach Excel użyje średnika i przecinka dziesiętnego. Kolumny z liczbami sformatuj przed zapisem tak, by używały kropki, albo wczytaj plik <code>.xlsx</code> zamiast CSV.</li>
+  </ol>
+  <p>Plik <code>.xlsx</code> nie wymaga żadnej z tych zasad poza nagłówkiem w pierwszym wierszu: strona czyta liczby i daty prosto z arkusza.</p>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="../lib/seb-api.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const STEP=300;
+let book=null,head=[],rows=[],view='table',sortCol=-1,sortDir=1,limit=STEP;
+
+const sample=[["Tytuł","Platforma","Ocena IMDb","Długość (min)"],
+["Projekt Hail Mary","Prime Video",8.2,156],["Michael","SkyShowtime",7.4,127],["Toy Story 5","Disney+",7.3,102],
+["Hoppers","Disney+",7.2,104],["Gwiezdne wojny: Mandalorian i Grogu","Disney+",6.9,132],["Łup","Netflix",6.8,112],
+["Pomocy","Disney+",6.7,113],["Peaky Blinders: Nieśmiertelny","Netflix",6.5,112],["Mortal Kombat II","HBO Max",6.3,116],
+["Wichrowe wzgórza","HBO Max",6.1,136]];
+
+function setData(aoa){
+  aoa=aoa.filter(r=>r&&r.some(v=>v!==''&&v!=null));
+  const w=Math.max(0,...aoa.map(r=>r.length));
+  const h=(aoa[0]||[]);
+  head=Array.from({length:w},(_,i)=>{const t=h[i];return t===''||t==null?'Kolumna '+(i+1):String(t)});
+  rows=aoa.slice(1).map(r=>Array.from({length:w},(_,i)=>r[i]??''));
+  sortCol=-1;limit=STEP;$('q').value='';
+  $('sCols').textContent=w;$('sRows').textContent=rows.length;
+  render();
+}
+
+function shown(){
+  const q=$('q').value.trim().toLowerCase();
+  let r=q?rows.filter(x=>x.some(v=>String(v).toLowerCase().includes(q))):rows.slice();
+  if(sortCol>=0){
+    const c=sortCol;
+    r.sort((a,b)=>{const x=a[c],y=b[c];
+      if(typeof x==='number'&&typeof y==='number')return (x-y)*sortDir;
+      return String(x).localeCompare(String(y),'pl',{numeric:true})*sortDir});
+  }
+  return r;
+}
+
+function fmt(v){
+  if(v instanceof Date)return v.toLocaleDateString('pl-PL');
+  if(typeof v==='number')return v.toLocaleString('pl-PL',{maximumFractionDigits:6});
+  return String(v);
+}
+
+function render(){
+  const r=shown();
+  $('sShown').textContent=r.length;
+  const part=r.slice(0,limit);
+  $('more').hidden=r.length<=limit;
+  $('more').textContent='Pokaż więcej ('+(r.length-limit>0?r.length-limit:0)+' pozostało)';
+  if(view==='table'){
+    $('tbl').tHead.innerHTML='<tr>'+head.map((h,i)=>'<th data-i="'+i+'">'+esc(h)+(i===sortCol?'<span class="ar">'+(sortDir>0?'▲':'▼')+'</span>':'')+'</th>').join('')+'</tr>';
+    $('tbl').tBodies[0].innerHTML=part.map(x=>'<tr>'+x.map(v=>'<td'+(typeof v==='number'?' class="n"':'')+'>'+esc(fmt(v))+'</td>').join('')+'</tr>').join('');
+  }else{
+    $('cbox').innerHTML=part.map(x=>'<div class="card"><dl>'+x.map((v,i)=>v===''?'':'<dt>'+esc(head[i])+'</dt><dd>'+esc(fmt(v))+'</dd>').join('')+'</dl></div>').join('');
+  }
+  $('tbox').hidden=view!=='table';$('cbox').hidden=view==='table';
+}
+
+function showSheet(name){
+  const ws=book.Sheets[name];
+  setData(XLSX.utils.sheet_to_json(ws,{header:1,defval:'',raw:true}));
+}
+
+let current=null;
+function parse(name,bytes,src){
+  $('msg').innerHTML='';
+  if(typeof XLSX==='undefined'){$('msg').innerHTML='<div class="err">Nie udało się wczytać biblioteki do odczytu plików. Sprawdź połączenie i odśwież stronę.</div>';return false}
+  try{
+    const ext=name.split('.').pop().toLowerCase();
+    if(['csv','tsv','txt'].includes(ext)){
+      let t=new TextDecoder('utf-8').decode(bytes);
+      if(t.charCodeAt(0)===0xFEFF)t=t.slice(1);
+      book=XLSX.read(t,{type:'string',cellDates:true,raw:false,FS:ext==='tsv'?'\t':undefined});
+    }else{
+      book=XLSX.read(bytes,{type:'array',cellDates:true});
+    }
+    const sel=$('sheet');
+    sel.innerHTML=book.SheetNames.map(n=>'<option>'+esc(n)+'</option>').join('');
+    sel.hidden=book.SheetNames.length<2;
+    $('fname').textContent=name;
+    $('note').textContent=src+': '+name+(book.SheetNames.length>1?' · arkuszy: '+book.SheetNames.length:'');
+    showSheet(book.SheetNames[0]);
+    return true;
+  }catch(e){
+    $('msg').innerHTML='<div class="err">Nie udało się odczytać pliku: '+esc(e.message||e)+'</div>';
+    return false;
+  }
+}
+async function load(f){
+  const ok=parse(f.name,new Uint8Array(await f.arrayBuffer()),'Plik');
+  current=ok?f:null;
+  $('dSave').disabled=!(current&&SebApi.ready());
+}
+
+/* Dysk Google */
+const APP='podglad';
+function dStatus(t){$('dStatus').textContent=t}
+function fmtSize(b){return b>=1048576?(b/1048576).toFixed(1).replace('.',',')+' MB':Math.max(1,Math.round(b/1024))+' KB'}
+async function dList(){
+  if(!SebApi.ready()){dStatus('Niepołączono. Kliknij „Ustawienia połączenia”.');$('dList').innerHTML='';$('dSave').disabled=true;return}
+  $('dSave').disabled=!current;
+  dStatus('Wczytuję listę…');
+  try{
+    const r=await SebApi.call(APP,'list');
+    dStatus(r.files.length?'Zapisane pliki: '+r.files.length:'Brak zapisanych plików.');
+    $('dList').innerHTML=r.files.map(f=>'<li data-id="'+esc(f.id)+'" data-name="'+esc(f.name)+'"><span>'+esc(f.name)+'<br><small>'+esc(fmtSize(f.size))+' · '+esc(new Date(f.updated).toLocaleString('pl-PL'))+'</small></span><button data-a="open">Otwórz</button><button data-a="del">Usuń</button></li>').join('');
+  }catch(e){dStatus('Błąd: '+e.message)}
+}
+$('dList').addEventListener('click',async e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const li=b.closest('li'),id=li.dataset.id,name=li.dataset.name;
+  if(b.dataset.a==='open'){
+    dStatus('Pobieram '+name+'…');
+    try{const r=await SebApi.call(APP,'get',{id});parse(r.name,SebApi.base64ToBytes(r.data),'Z Dysku');current=null;$('dSave').disabled=true;dStatus('Otwarto: '+r.name)}
+    catch(err){dStatus('Błąd: '+err.message)}
+  }else if(b.dataset.a==='del'){
+    if(!confirm('Przenieść „'+name+'” do kosza na Dysku?'))return;
+    try{await SebApi.call(APP,'delete',{id});dList()}catch(err){dStatus('Błąd: '+err.message)}
+  }
+});
+$('dSave').addEventListener('click',async()=>{
+  if(!current)return;
+  $('dSave').disabled=true;dStatus('Zapisuję '+current.name+'…');
+  try{
+    await SebApi.call(APP,'save',{name:current.name,mimeType:current.type||'application/octet-stream',data:await SebApi.fileToBase64(current)});
+    await dList();dStatus('Zapisano: '+current.name);
+  }catch(e){dStatus('Błąd: '+e.message)}
+  $('dSave').disabled=!current;
+});
+$('dRefresh').addEventListener('click',dList);
+$('dSettings').addEventListener('click',()=>SebApi.openSettings(APP,dList));
+
+$('file').addEventListener('change',e=>{const f=e.target.files[0];if(f)load(f)});
+const d=$('drop');
+['dragenter','dragover'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.add('on')}));
+['dragleave','drop'].forEach(t=>d.addEventListener(t,e=>{e.preventDefault();d.classList.remove('on')}));
+d.addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)load(f)});
+document.addEventListener('dragover',e=>e.preventDefault());
+document.addEventListener('drop',e=>{e.preventDefault();const f=e.dataTransfer&&e.dataTransfer.files[0];if(f)load(f)});
+$('sheet').addEventListener('change',e=>showSheet(e.target.value));
+$('q').addEventListener('input',()=>{limit=STEP;render()});
+$('tbl').tHead.addEventListener('click',e=>{const th=e.target.closest('th');if(!th)return;const i=+th.dataset.i;
+  if(sortCol===i){if(sortDir>0)sortDir=-1;else{sortCol=-1;sortDir=1}}else{sortCol=i;sortDir=1}render()});
+$('vTable').addEventListener('click',()=>{view='table';$('vTable').setAttribute('aria-pressed','true');$('vCards').setAttribute('aria-pressed','false');render()});
+$('vCards').addEventListener('click',()=>{view='cards';$('vCards').setAttribute('aria-pressed','true');$('vTable').setAttribute('aria-pressed','false');render()});
+$('more').addEventListener('click',()=>{limit+=STEP;render()});
+
+const fields=[["Tytuł","tekst","Projekt Hail Mary","tak"],["Platforma","tekst","Prime Video","tak"],["Ocena IMDb","liczba","8.2","tak"],["Długość (min)","liczba","156","tak"],["Rok","liczba","2026","tak"],["Gatunek","tekst, wiele przez /","Sci-fi / Przygodowy","nie"],["Ocena Filmweb","liczba","7.9","nie"],["Tytuł oryginalny","tekst","Project Hail Mary","nie"],["Reżyseria","tekst","Phil Lord / Christopher Miller","nie"],["Dostępny od","data","2026-07-03","nie"],["Obejrzany","tak/nie","nie","nie"],["Moja ocena","liczba 1–10","9","nie"],["Uwagi","tekst","Polecany przez znajomych","nie"],["Link","adres","https://www.imdb.com/title/...","nie"]];
+$('fields').innerHTML=fields.map((f,i)=>'<tr><td>'+(i+1)+'</td><td>'+esc(f[0])+'</td><td>'+esc(f[1])+'</td><td><code>'+esc(f[2])+'</code></td><td>'+esc(f[3])+'</td></tr>').join('');
+const tpl='Tytuł;Platforma;Ocena IMDb;Długość (min);Rok;Gatunek;Ocena Filmweb;Tytuł oryginalny;Reżyseria;Dostępny od;Obejrzany;Moja ocena;Uwagi;Link\n'+
+'Projekt Hail Mary;Prime Video;8.2;156;2026;Sci-fi / Przygodowy;;Project Hail Mary;Phil Lord / Christopher Miller;2026-07-03;nie;;;\n'+
+'"Gwiezdne wojny: Mandalorian i Grogu";Disney+;6.9;132;2026;Sci-fi;;The Mandalorian and Grogu;Jon Favreau;2026-09-02;nie;;"Film, nie serial";\n';
+$('tpl').textContent=tpl;
+$('copyTpl').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(tpl);$('copyMsg').textContent='Skopiowano.'}catch(e){$('copyMsg').textContent='Nie udało się skopiować. Zaznacz wzór i skopiuj ręcznie.'}});
+$('loadTpl').addEventListener('click',()=>{
+  if(typeof XLSX==='undefined'){location.hash='#podglad';return}
+  book=XLSX.read(tpl,{type:'string',cellDates:true});
+  $('sheet').hidden=true;$('fname').textContent='wzór';
+  $('note').textContent='Wzór pliku z zakładki Zasady CSV.';
+  showSheet(book.SheetNames[0]);location.hash='#podglad';
+});
+function route(){
+  const r=location.hash==='#zasady';
+  $('viewPage').hidden=r;$('rulesPage').hidden=!r;
+  $('tView').toggleAttribute('aria-current',!r);$('tRules').toggleAttribute('aria-current',r);
+  if(r)$('tRules').setAttribute('aria-current','page');else $('tView').setAttribute('aria-current','page');
+}
+addEventListener('hashchange',route);route();
+
+setData(sample);
+dList();
+}
+</script>
+</body>
+</html>
